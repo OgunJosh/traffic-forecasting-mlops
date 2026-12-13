@@ -1,0 +1,29 @@
+# Existing patterns...
+*.env
+./.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints
+.DS_Store
+.vscode/
+./__queuestorage__/
+./model_3/
+*.dll
+
+# GitHub Actions Self-Hosted Runner (ALL runner files)
+actions-runner/
+actions-runner-win/
+actions-runner-linux/
+actions-runner-macos/
+_runner/
+_runner-win/
+_runner-linux/
+_runner-macos/
+*.runners
+external/
+bin/
+svc.sh
+run.sh
+config.sh
+.env
+runsvc.sh

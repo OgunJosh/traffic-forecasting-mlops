@@ -1,0 +1,25 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+name: traffic_iot_timeseries_split
+display_name: Traffic IoT TimeSeriesSplit
+version: 0.2.8
+type: command
+description: TimeSeriesSplit-based train/test splitter for Traffic IoT
+
+environment: azureml:data_prep_forecast_env:0.1.2
+
+inputs:
+  input_data:
+    type: mltable
+
+outputs:
+  train_output:
+    type: mltable
+  test_output:
+    type: mltable
+
+code: .
+command: >-
+  python ./code/data_split.py
+  --input_data ${{inputs.input_data}}
+  --train_output ${{outputs.train_output}}
+  --test_output ${{outputs.test_output}}

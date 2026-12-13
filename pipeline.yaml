@@ -1,0 +1,100 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+type: pipeline
+display_name: traffic_prep_and_forecast
+
+inputs:
+  target_column_name: Vehicles
+  time_column_name: DateTime
+  forecast_horizon: 24
+  primary_metric: normalized_root_mean_squared_error
+  raw_data:
+    type: mltable
+    path: azureml:traffic_iot_raw@latest
+
+
+outputs: 
+  model:
+    mode: upload
+  registration_details:
+    mode: upload
+  prepared_data:
+    mode: upload
+  train_data:
+    mode: upload
+  test_data:
+    mode: upload
+
+jobs:
+  data_prep:
+    type: command
+    component: azureml:traffic_iot_data_prep:0.1.8
+    
+    inputs:
+      input_data: ${{parent.inputs.raw_data}}
+
+    outputs:
+      output_data: 
+        mode: rw_mount
+        path: ${{parent.outputs.prepared_data}}
+  
+  data_split:
+    type: command
+    component: azureml:traffic_iot_timeseries_split:0.2.8
+
+    inputs:
+      input_data: ${{parent.jobs.data_prep.outputs.output_data}}
+
+
+    outputs:
+      train_output: 
+        mode: rw_mount
+        path: ${{parent.outputs.train_data}}
+      test_output: 
+        mode: rw_mount
+        path: ${{parent.outputs.test_data}}
+
+  automl_forecast:
+    type: automl
+    experiment_name: traffic_iot_forecasting
+    description: A time-series forecasting AutoML job for Traffic IoT data
+    task: forecasting
+        
+    training_data: ${{parent.jobs.data_split.outputs.train_output}}
+    validation_data: ${{parent.jobs.data_split.outputs.test_output}}
+
+    primary_metric: ${{parent.inputs.primary_metric}}
+    target_column_name: ${{parent.inputs.target_column_name}}
+
+    limits:
+      timeout_minutes: 45
+      trial_timeout_minutes: 30
+      max_concurrent_trials: 2
+    
+    forecasting:
+      time_series_id_column_names: "Junction"
+      time_column_name: DateTime
+      forecast_horizon: 24
+    
+    training:
+      enable_dnn_training: true
+      enable_model_explainability: true
+    
+    outputs:
+      best_model:
+          type: custom_model
+          path: ${{parent.outputs.model}}
+
+
+  register:
+    type: command
+    component: azureml://registries/azureml/components/register_model/versions/0.0.9
+    inputs:
+      model_name: traffic-forecasting-model
+      model_type: custom_model
+      model_path: ${{parent.jobs.automl_forecast.outputs.best_model}} 
+    outputs:
+      registration_details_folder: ${{parent.outputs.registration_details}} 
+
+
+settings:
+  default_compute: azureml:cli-created-machine-v1

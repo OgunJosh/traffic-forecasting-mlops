@@ -1,0 +1,6 @@
+$schema: https://azuremlschemas.azureedge.net/latest/data.schema.json
+type: mltable
+name: traffic_iot_raw
+version: 1
+path: ./traffic_iot
+description: Kaggle IoT traffic train as MLTable

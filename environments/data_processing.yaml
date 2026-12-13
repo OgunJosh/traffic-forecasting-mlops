@@ -1,0 +1,9 @@
+$schema: https://azuremlschemas.azureedge.net/latest/environment.schema.json
+description: Custom environment for Traffic IoT data preparation
+name: data_prep_forecast_env
+version: 0.1.2
+
+conda_file: ../components/data_processing/conda_data_processing.yaml
+image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest
+os_type: linux
+

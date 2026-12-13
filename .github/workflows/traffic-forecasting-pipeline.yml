@@ -1,0 +1,259 @@
+name: Full AI training pipeline and Deplyoment on Azure ML
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+env:
+  GROUP: azure-ai
+  WORKSPACE: josh-traffic-ml
+  LOCATION: northeurope
+
+jobs:
+
+  full-ai-pipeline:
+    runs-on: ubuntu-latest
+    outputs:
+      skip_training: ${{ steps.check-model.outputs.skip_training }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Login Azure
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      
+      - name: Check Existing Model
+        id: check-model
+        uses: azure/CLI@v2.1.0
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            az extension add --name ml -y
+            az configure --defaults group=$GROUP workspace=$WORKSPACE
+            VERSION=$(az ml model list -n traffic-forecasting-model --query "[0].version" -o tsv)
+            echo "Model version to download: $VERSION"
+            if az ml model show --name traffic-forecasting-model --version "$VERSION" &> /dev/null; then
+              echo "Model exists. Setting skip_training=true"
+              echo "skip_training=true" >> $GITHUB_OUTPUT
+            else
+              echo "No model found. Will train."
+              echo "skip_training=false" >> $GITHUB_OUTPUT
+            fi
+
+
+      - name: Azure -- Start Compute
+        uses: azure/CLI@v2.1.0
+        if: steps.check-model.outputs.skip_training == 'false'
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            if ! az extension show -n ml &> /dev/null; then
+              az extension add --name ml -y
+            fi
+
+            az configure --defaults group=$GROUP workspace=$WORKSPACE
+
+            if az ml compute show --name cli-created-machine-v1 &> /dev/null; then
+              echo "Compute 'cli-created-machine-v1' exists."
+            else
+              echo "Creating compute 'cli-created-machine-v1'."
+              az ml compute create --file ./environments/create_compute.yaml
+            fi
+
+            state=$(az ml compute show --name cli-created-machine-v1 --query "state" -o tsv)
+            if [ "$state" = "Stopped" ]; then
+              echo "Starting compute 'cli-created-machine-v1'."
+              az ml compute start --name cli-created-machine-v1
+            else
+              echo "Compute 'cli-created-machine-v1' is already running or in state: $state"
+            fi
+            updated_state=$(az ml compute show --name cli-created-machine-v1 --query "state" -o tsv)
+            echo "Compute 'cli-created-machine-v1' is now in state: $updated_state"
+      
+      - name: Azure -- MLTable Upload
+        uses: Azure/CLI@v2.1.0
+        if: steps.check-model.outputs.skip_training == 'false'
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            set -e
+            cd $GITHUB_WORKSPACE
+            az extension add --name ml -y
+            az configure --defaults group=$GROUP workspace=$WORKSPACE
+            echo "Current workspace:"
+            az ml workspace show
+            ls
+            bash ./environments/upload_data/prepare_data_asset.sh
+      
+      - name: Azure -- Environment Setup
+        uses: Azure/CLI@v2.1.0
+        if: steps.check-model.outputs.skip_training == 'false'
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            if ! az extension show -n ml &> /dev/null; then
+              az extension add --name ml -y
+            fi
+
+            az configure --defaults group=$GROUP workspace=$WORKSPACE location=$LOCATION
+
+            envs=(
+              "data_prep_forecast_env 0.1.2 ./environments/data_processing.yaml"
+            )
+
+            for entry in "${envs[@]}"; do
+              # split into variables using bash
+              set -- $entry
+              name="$1"
+              version="$2"
+              file="$3"
+
+              echo "Checking environment '${name}:${version}'..."
+
+              if az ml environment show --name "$name" --version "$version" &> /dev/null; then
+                echo "Environment '${name}:${version}' exists."
+              else
+                echo "Creating environment '${name}:${version}' from $file."
+                az ml environment create --file "$file"
+              fi
+            done
+    
+            
+      - name: Azure -- Component Setup
+        uses: Azure/CLI@v2.1.0
+        if: steps.check-model.outputs.skip_training == 'false'
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            set -e
+
+            if ! az extension show -n ml &> /dev/null; then
+              az extension add --name ml -y
+            fi
+
+            az configure --defaults group=$GROUP workspace=$WORKSPACE location=$LOCATION
+
+            components=(
+              "traffic_iot_data_prep 0.1.8 ./components/data_processing/traffic_iot_data_prep.yaml"
+              "traffic_iot_timeseries_split 0.2.8 ./components/data_processing/traffic_iot_timeseries_split.yaml"
+            )
+
+            for entry in "${components[@]}"; do
+              set -- $entry
+              name="$1"
+              version="$2"
+              file="$3"
+
+              echo "Checking component '${name}:${version}'..."
+
+              if az ml component show --name "$name" --version "$version" &> /dev/null; then
+                echo "✓ Component '${name}:${version}' exists. Skipping."
+              else
+                echo "✗ Component '${name}:${version}' not found. Creating from $file."
+                az ml component create --file "$file"
+              fi
+            done
+
+      - name: Azure -- Pipeline Setup
+        if: steps.check-model.outputs.skip_training == 'false'
+        uses: Azure/CLI@v2.1.0
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            az extension add --name ml -y
+            
+            az configure --defaults group=$GROUP workspace=$WORKSPACE location=$LOCATION
+            az ml job create --file pipeline.yaml --stream --set name=traffic_forecasting-${{ github.sha }}-${{ github.run_id }}
+      
+      - name: Azure -- Stop Compute
+        if: steps.check-model.outputs.skip_training == 'false'
+        uses: azure/CLI@v2.1.0
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            az extension add --name ml -y
+            az configure --defaults group=$GROUP workspace=$WORKSPACE location=$LOCATION
+            az ml compute stop --name cli-created-machine-v1
+            updated_state=$(az ml compute show --name cli-created-machine-v1 --query "state" -o tsv)
+            echo "Compute 'cli-created-machine-v1' is now in state: $updated_state"
+
+  download:
+    needs: full-ai-pipeline
+    runs-on: ubuntu-24.04
+    steps:
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Azure -- Download Model
+        uses: azure/CLI@v2.1.0
+        with:
+          azcliversion: 2.80.0
+          inlineScript: |
+            az extension add --name ml -y
+            az configure --defaults group=$GROUP workspace=$WORKSPACE location=$LOCATION
+            VERSION=$(az ml model list -n traffic-forecasting-model --query "[0].version" -o tsv)
+            echo "Model version to download: $VERSION"
+            az ml model download --name traffic-forecasting-model --version "$VERSION" --download-path ./traffic-iot-model 
+      
+      - name: Docker -- Upload API code from Inference
+        uses: actions/upload-artifact@v4.3.3
+        with:
+          name: docker-config
+          path: traffic-iot-model
+  
+  deploy:
+    needs: download
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Docker -- Gather Tags
+      id: docker-meta-data
+      uses: docker/metadata-action@v5.5.1
+      with:
+        # list of Docker images to use as base name for tags
+        # Use this for Docker Hub
+        images: |
+          ghcr.io/ogunjosh/traffic-forecasting-iot
+        # generate Docker tags based on the following events/attributes:
+        # The GitHub Branch
+        # The GitHub SHA
+        # More info: https://github.com/docker/build-push-action/blob/master/docs/advanced/tags-labels.md
+        tags: |
+          type=ref,event=branch
+          type=sha
+    
+    - name: Log in to GitHub Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+
+    # Download artifact from previous step
+    - name: Docker -- Download API Code for Inference
+      uses: actions/download-artifact@v4.1.7
+      with:
+        name: docker-config
+        path: traffic-iot-model
+        
+
+    - name: Docker Build and push
+      id: docker_build
+      uses: docker/build-push-action@v5.3.0
+      with:
+        context: .
+        push: true
+        tags: ${{ steps.docker-meta-data.outputs.tags }}

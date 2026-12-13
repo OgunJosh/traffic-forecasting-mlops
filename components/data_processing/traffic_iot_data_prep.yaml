@@ -1,0 +1,23 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+name: traffic_iot_data_prep
+display_name: Traffic IoT Data Preparation
+version: 0.1.8
+type: command
+description: Feature engineering and data preprocessing for Traffic IoT dataset
+
+environment: azureml:data_prep_forecast_env:0.1.2
+
+inputs:
+  input_data:
+    type: mltable
+
+outputs:
+  output_data:
+    type: mltable
+
+code: .
+command: >-
+  python ./code/data_preprocessing.py
+  --input_data ${{inputs.input_data}}
+  --output_data ${{outputs.output_data}}
+
