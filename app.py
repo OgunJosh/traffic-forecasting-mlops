@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import Any, List, Optional
 import mlflow
 import pandas as pd
 from datetime import datetime
@@ -19,7 +19,7 @@ app = FastAPI(
 )
 
 # Global variable to store the loaded model
-model = None
+model: Any = None
 def create_features(df):
     """Add all date features AutoML expects"""
     df = df.copy()
@@ -121,7 +121,7 @@ def load_model():
     global model
     try:
         model_path = "./model/INPUT_model_path"
-        model = mlflow.sklearn.load_model(model_path)
+        model = mlflow.pyfunc.load_model(model_path)
         logger.info(f"Model loaded successfully from {model_path}")
         return True
     except Exception as e:
@@ -163,6 +163,7 @@ async def forecast(request: ForecastRequest):
     if model is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
     
+    input_data: Optional[pd.DataFrame] = None
     try:
         start_dt = pd.to_datetime(request.start_datetime)
         
@@ -201,7 +202,7 @@ async def forecast(request: ForecastRequest):
         )
     except Exception as e:
         logger.error(f"Prediction error: {str(e)}")
-        logger.error(f"Input columns: {input_data.columns.tolist() if 'input_data' in locals() else 'N/A'}")
+        logger.error(f"Input columns: {input_data.columns.tolist() if input_data is not None else 'N/A'}")
         raise HTTPException(status_code=500, detail=f"Prediction failed: {str(e)}")
     
 @app.get("/model-info")
@@ -223,7 +224,7 @@ async def model_info():
 if __name__ == "__main__":
     # Run the API
     uvicorn.run(
-        "main:app",  # Change "main" to your filename
+        "app:app",  
         host="0.0.0.0",
         port=8000,
         reload=True  # Set to False in production

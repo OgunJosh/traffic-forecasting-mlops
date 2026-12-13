@@ -1,13 +1,73 @@
-# Existing patterns...
-*.env
-./.venv/
+# Python
+.venv/
+venv/
+env/
 __pycache__/
-*.pyc
-.ipynb_checkpoints
-.DS_Store
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+data_test.ipynb
+
+# IDE and OS files
 .vscode/
-./__queuestorage__/
-./model_3/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.env
+config.json
+config.local.json
+kaggle.json
+kubeconfig
+*.kubeconfig
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Azure and ML local runtime artifacts
+.azure/
+.azureml/
+mlruns/
+mlartifacts/
+azureml-logs/
+__queuestorage__/
+
+# Data and model artifacts
+traffic-iot-model/
+model/
+model_3/
+*.pkl
+*.joblib
+*.onnx
+*.pt
+*.h5
+*.parquet
+*.zip
+environments/upload_data/traffic_iot/*.csv
+environments/upload_data/traffic_iot/*.zip
+
+# Build and runtime artifacts
+build/
+dist/
+*.egg-info/
+*.log
 *.dll
 
 # GitHub Actions Self-Hosted Runner (ALL runner files)
@@ -25,5 +85,4 @@ bin/
 svc.sh
 run.sh
 config.sh
-.env
 runsvc.sh
